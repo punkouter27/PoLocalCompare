@@ -1123,3 +1123,5 @@ trains an RL policy, including the first time it does.
   Unitree R1 walk brain at `PoRobotTrain/logs/unite/r1_walk_*/policy.onnx`.
 - **Legacy brains are grandfathered.** Shipped non-UNITE brains keep running and are not migrated. New training runs,
   including retrains of those brains, use UNITE.
+- **Direction: UNITE everywhere.** Owner direction (2026-11-30): every Po repo that trains RL ends up fully on UNITE.
+  This repo trains none today; if it ever does, it starts on UNITE with no legacy path.
