@@ -34,7 +34,7 @@ public sealed class WebGpuCapability
             // Blazor caller. It is a classic script that assigns window globals, which is also
             // valid as a module, so importing it defines checkWebGpu exactly as the tag did.
             // The ?v= must match ModelHealthPanel's import (/diag) — bump both together.
-            await _js.InvokeAsync<IJSObjectReference>("import", "/js/diag-interop.js?v=8");
+            await _js.InvokeAsync<IJSObjectReference>("import", "/js/diag-interop.js?v=11");
             return await _js.InvokeAsync<WebGpuInfo>("checkWebGpu");
         }
         catch (JSException)

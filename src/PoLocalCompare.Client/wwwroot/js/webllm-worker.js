@@ -79,11 +79,20 @@ function classifyWebLlmError(rawMessage, phase) {
     const where = phase === 'load' ? ' while loading the model'
                 : phase === 'generate' ? ' during generation'
                 : '';
-    if (m.includes('external instance reference') || m.includes('device was lost') || m.includes('device is lost') || m.includes('device lost')) {
+    // "already been disposed" / "instance already deleted": WebLLM's device-lost handler tears
+    // the TVM runtime down mid-generation, and the next call surfaces only this. Seen on a
+    // Qualcomm Adreno 7xx (2026-11-30) for every 1.5B+ model that did not output gibberish.
+    if (m.includes('external instance reference') || m.includes('device was lost') || m.includes('device is lost') || m.includes('device lost')
+        || m.includes('already been disposed') || m.includes('instance already deleted')) {
         return `GPU device was lost${where}. This usually means the GPU ran out of memory or a previous model's GPU context is still held. Hard-refresh (Ctrl+Shift+R) to clear WebGPU state, run one model at a time, and try a smaller model if it recurs.`;
     }
     if (m.includes('out of memory') || m.includes('oom') || m.includes('vram') || m.includes('failed to allocate') || m.includes('allocation')) {
         return `Ran out of GPU memory${where}. This model needs more VRAM than is available — pick a smaller model, or close other GPU-heavy tabs and retry.`;
+    }
+    // Cache Storage refused the weights. An InPrivate/Incognito window gets a small in-memory
+    // quota, so every model past ~1 GB fails here before it touches the GPU.
+    if (m.includes('quota')) {
+        return `The browser would not store the model files${where} (storage quota exceeded). Private/Incognito windows have a small quota — use a normal window, or free disk space / clear this site's data and retry.`;
     }
     if (m.includes('requestadapter') || m.includes('no adapter') || m.includes('adapter is null') || m.includes('gpu adapter') || (m.includes('webgpu') && m.includes('not'))) {
         return `WebGPU is not available in this browser${where}. Use desktop Chrome or Edge with hardware acceleration enabled.`;
@@ -196,8 +205,13 @@ self.onmessage = async (event) => {
             const modelLib = await resolveModelLib(prebuiltEntry?.model_lib, localModelBaseUrl);
             // localModelBaseUrl already points at this model's root (resolveBrowserModelAvailability
             // probed <baseUrl>mlc-chat-config.json) — do not append the model id again.
+            // Start from the prebuilt entry, not a bare three-field record: its `overrides`
+            // (context_window_size 4096 on the low-resource builds, max_history_size 1 on
+            // Qwen3.5) are what size the KV cache to the GPU. Dropping them made Qwen3.5 0.8B
+            // lose the device on every in-app load and ran Coder 0.5B at a third of its speed
+            // (Adreno 7xx, 2026-11-30); the harness that used the prebuilt config saw neither.
             const appConfig = localModelBaseUrl
-                ? { model_list: [{ model: localModelBaseUrl, model_id: effectiveModelId, model_lib: modelLib }] }
+                ? { model_list: [{ ...(prebuiltEntry ?? {}), model: localModelBaseUrl, model_id: effectiveModelId, model_lib: modelLib }] }
                 : undefined;
 
             console.log(`[WebLLM Worker] Creating MLCEngine — effectiveModelId="${effectiveModelId}" appConfig=`, appConfig ?? '(none, using CDN)');
@@ -341,6 +355,12 @@ self.onmessage = async (event) => {
 
         const totalMs = Math.round(performance.now() - startMs);
         console.log(`[WebLLM Worker] ✅ Complete — tokenCount=${tokenCount} totalMs=${totalMs} warmUpMs=${warmUpMs} prefillSpeedTps=${prefillSpeedTps}`);
+        // Every caller treats a worker as one-shot and terminates it on 'complete', and the next
+        // browser model in the queue loads straight after. terminate() frees the GPU device
+        // asynchronously: on an Adreno 7xx (2026-11-30) the next model lost its device while
+        // loading into memory the last one had not yet given back. Unload first, then report;
+        // totalMs is already taken, so the model is not charged for it.
+        await releaseEngine('run complete');
         self.postMessage({
             type: 'complete',
             htmlOutput: generatedContent,
@@ -360,6 +380,12 @@ self.onmessage = async (event) => {
             `cachedModel="${cachedModelId}" elapsedMs=${elapsedMs}\n` +
             `  reason: ${friendly}\n  raw: ${raw}`,
             err);
+        // A failed load can leave `engine` pointing at the PREVIOUS model (the assignment
+        // never happened), and a device lost mid-generation leaves a dead engine whose
+        // cache marker still matches. Either way the next run must not reuse it. Released
+        // before reporting, for the same reason as on success: the caller terminates on 'error'.
+        await releaseEngine(`run failed in phase=${phase}`);
+
         // …and a clear, actionable reason to the UI, with the raw string preserved for
         // the "Show technical details" expander.
         self.postMessage({
@@ -368,10 +394,5 @@ self.onmessage = async (event) => {
             rawError: raw,
             phase,
         });
-
-        // A failed load can leave `engine` pointing at the PREVIOUS model (the assignment
-        // never happened), and a device lost mid-generation leaves a dead engine whose
-        // cache marker still matches. Either way the next run must not reuse it.
-        await releaseEngine(`run failed in phase=${phase}`);
     }
 };

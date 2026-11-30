@@ -18,24 +18,19 @@ public static class ModelSeeder
         // working page, so every duel it entered was a walkover that taught the leaderboard
         // nothing, and it still cost a 580 MB download. Existing rows are left alone.
         //
-        // 010 is the one code-tuned model in the browser tier. General chat models of this
-        // size mostly return prose or broken markup for "build a single HTML file"; a coder
-        // fine-tune of the same size is the cheapest quality lift the WebGPU tier has.
+        // 003, 005, 009, 010, 013, 014 retired 2026-11-30 — see RetiredIds.
         new Model(ModelId.From("01SEED0000000000000000002"), "SmolLM2 360M",  ModelType.Local, tdpWatts: 115, webLlmModelId: "SmolLM2-360M-Instruct-q4f32_1-MLC"),
-        new Model(ModelId.From("01SEED0000000000000000003"), "SmolLM2 1.7B",  ModelType.Local, tdpWatts: 115, webLlmModelId: "SmolLM2-1.7B-Instruct-q4f16_1-MLC"),
         new Model(ModelId.From("01SEED0000000000000000004"), "Qwen2.5 0.5B",  ModelType.Local, tdpWatts: 115, webLlmModelId: "Qwen2.5-0.5B-Instruct-q4f32_1-MLC"),
-        new Model(ModelId.From("01SEED0000000000000000005"), "Qwen3 1.7B",    ModelType.Local, tdpWatts: 115, webLlmModelId: "Qwen3-1.7B-q4f16_1-MLC"),
         new Model(ModelId.From("01SEED0000000000000000006"), "Llama 3.2 1B",  ModelType.Local, tdpWatts: 115, webLlmModelId: "Llama-3.2-1B-Instruct-q4f16_1-MLC"),
-        new Model(ModelId.From("01SEED0000000000000000009"), "Gemma 2 2B",    ModelType.Local, tdpWatts: 115, webLlmModelId: "gemma-2-2b-it-q4f16_1-MLC"),
-        new Model(ModelId.From("01SEED0000000000000000010"), "Qwen2.5 Coder 1.5B", ModelType.Local, tdpWatts: 115, webLlmModelId: "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC"),
 
-        // Added 2026-10-26: the browser tier topped out at 2B and mostly lost. Both are WebLLM
-        // low-resource builds (2.5 GB and 3.4 GB VRAM, q4f16), the coder for the same reason as
-        // 010 and Qwen3 4B as the general model a step up from 005 (thinking off in the worker).
-        // Qwen2.5 Coder 7B (5.1 GB, not low-resource) is deliberately left to /catalog's runtime
-        // add, where a GPU that cannot hold it gets a disabled button rather than a failing seed.
-        new Model(ModelId.From("01SEED0000000000000000013"), "Qwen2.5 Coder 3B", ModelType.Local, tdpWatts: 115, webLlmModelId: "Qwen2.5-Coder-3B-Instruct-q4f16_1-MLC"),
-        new Model(ModelId.From("01SEED0000000000000000014"), "Qwen3 4B",         ModelType.Local, tdpWatts: 115, webLlmModelId: "Qwen3-4B-q4f16_1-MLC"),
+        // Added 2026-11-30 to replace the retirees, each run on the same Adreno: all four end a
+        // spinning-cube page in 290–590 tokens (under a minute), where the three above loop to
+        // max_tokens for 3–8 minutes. q4f32 throughout — every 1.5B+ q4f16 build failed there.
+        // 029 is the code-tuned slot 010 used to hold.
+        new Model(ModelId.From("01SEED0000000000000000029"), "Qwen2.5 Coder 0.5B", ModelType.Local, tdpWatts: 115, webLlmModelId: "Qwen2.5-Coder-0.5B-Instruct-q4f32_1-MLC"),
+        new Model(ModelId.From("01SEED0000000000000000030"), "Qwen3.5 0.8B",       ModelType.Local, tdpWatts: 115, webLlmModelId: "Qwen3.5-0.8B-q4f32_1-MLC"),
+        new Model(ModelId.From("01SEED0000000000000000031"), "OLMo 2 1B",          ModelType.Local, tdpWatts: 115, webLlmModelId: "OLMo-2-0425-1B-Instruct-q4f32_1-MLC"),
+        new Model(ModelId.From("01SEED0000000000000000032"), "Qwen2.5 1.5B",       ModelType.Local, tdpWatts: 115, webLlmModelId: "Qwen2.5-1.5B-Instruct-q4f32_1-MLC"),
 
         // Ids 007 (Llama 3.2 3B) and 008 (Phi-3.5 Mini) are retired, not reused. Both failed to
         // load in the browser across three independent runs, each on a dedicated cold browser:
@@ -164,15 +159,28 @@ public static class ModelSeeder
     ///
     /// 011, 012 (Gemini 2.5 / 3.5 Flash-Lite), 2026-11-23: Google's endpoint was removed with
     /// them — the key was answering 402 Payment Required on every call.
+    ///
+    /// 003, 005, 009, 010, 013, 014 (SmolLM2 1.7B, Qwen3 1.7B, Gemma 2 2B, Qwen2.5 Coder 1.5B
+    /// and 3B, Qwen3 4B — all q4f16 browser builds), 2026-11-30, run one at a time on the owner's
+    /// Qualcomm Adreno 7xx (shader-f16, 256 MB maxStorageBufferBindingSize): Qwen3 1.7B, Gemma 2
+    /// 2B, Coder 3B and Qwen3 4B generate pure multilingual gibberish; Coder 1.5B loses the GPU
+    /// device on every run (its q4f32 build too); SmolLM2 1.7B lost it on one of two. Each
+    /// such duel was a forfeit or a garbage-vs-page walkover, so it taught the ELO nothing.
     /// </remarks>
     public static readonly IReadOnlySet<ModelId> RetiredIds = new HashSet<ModelId>
     {
         ModelId.From("01SEED0000000000000000001"),
+        ModelId.From("01SEED0000000000000000003"),
+        ModelId.From("01SEED0000000000000000005"),
         ModelId.From("01SEED0000000000000000007"),
         ModelId.From("01SEED0000000000000000008"),
+        ModelId.From("01SEED0000000000000000009"),
+        ModelId.From("01SEED0000000000000000010"),
         ModelId.From("01SEED000000000000000000C"),
         ModelId.From("01SEED0000000000000000011"),
         ModelId.From("01SEED0000000000000000012"),
+        ModelId.From("01SEED0000000000000000013"),
+        ModelId.From("01SEED0000000000000000014"),
         ModelId.From("01SEED0000000000000000017"),
         ModelId.From("01SEED0000000000000000018"),
         ModelId.From("01SEED0000000000000000019"),

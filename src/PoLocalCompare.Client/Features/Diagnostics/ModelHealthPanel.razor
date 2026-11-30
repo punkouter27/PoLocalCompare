@@ -59,7 +59,7 @@
         {
             // Classic scripts that assign window globals; importing them defines the globals.
             // The ?v= on diag-interop.js must match WebGpuCapability's import — bump both together.
-            await JS.InvokeAsync<IJSObjectReference>("import", "/js/diag-interop.js?v=8");
+            await JS.InvokeAsync<IJSObjectReference>("import", "/js/diag-interop.js?v=11");
             await JS.InvokeAsync<IJSObjectReference>("import", "/js/diag-models.js?v=4");
             await JS.InvokeVoidAsync("poModelHealth.start");
         }

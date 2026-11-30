@@ -64,8 +64,17 @@ public class PromptLibraryTests
 public class HtmlPreviewTests
 {
     [Fact]
-    public void Normalize_StripsAWrappingFence()
+    public void Normalize_StripsFencesAndChatterTheIframeWouldPrint()
     {
         Assert.Equal("<div>x</div>", HtmlPreview.Normalize("```html\n<div>x</div>\n```"));
+
+        // A browser model cut off at max_tokens never closes its fence (live 2026-11-30).
+        Assert.Equal("<!DOCTYPE html>\n<html><style>body{", HtmlPreview.Normalize("```html\n<!DOCTYPE html>\n<html><style>body{"));
+        // Prose ahead of the document, with or without a fence after it.
+        Assert.Equal("<html><body>x", HtmlPreview.Normalize("HTML:\n<html><body>x"));
+        Assert.Equal("<!doctype html><p>x", HtmlPreview.Normalize("Here you go:\n```html\n<!doctype html><p>x"));
+        Assert.Equal("<html>x</html>", HtmlPreview.Normalize("<think>\n</think>\n<html>x</html>"));
+        // Markup ahead of <html> is content, not chatter, and stays.
+        Assert.Equal("<p>a</p><html>x", HtmlPreview.Normalize("<p>a</p><html>x"));
     }
 }

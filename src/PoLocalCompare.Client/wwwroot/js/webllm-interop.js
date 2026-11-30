@@ -1,11 +1,36 @@
 /**
  * T051 — WebLLM JS interop glue
  * Bridging between Blazor WebLlmService.cs and the webllm-worker.js Web Worker.
- * Supports concurrent dual-model inference (e.g. two local models in a duel).
+ * Two browser models in one duel take turns on the GPU (see gpuTurn).
  */
 
-// Map of modelId → Worker, allowing concurrent local model inference
+// Map of modelId → Worker
 const workers = {};
+
+// One WebLLM worker on the GPU at a time. Both sides of a browser-vs-browser duel used to load
+// and generate together: on the owner's Adreno 7xx (2026-11-30) the second model lost the GPU
+// device while loading beside the first and forfeited, and when both did load each ran at half
+// speed, so the duel measured contention rather than either model. A worker's own clock starts
+// when it receives its job, so time spent waiting here is not charged to the model; the server's
+// 15-minute duel watchdog covers both turns.
+let gpuQueueTail = Promise.resolve();
+let gpuQueueDepth = 0;
+function gpuTurn() {
+    let release;
+    const done = new Promise(resolve => { release = resolve; });
+    const ready = gpuQueueTail;
+    const queued = gpuQueueDepth > 0;
+    gpuQueueDepth++;
+    gpuQueueTail = gpuQueueTail.then(() => done);
+    let released = false;
+    const releaseOnce = () => {
+        if (released) return;
+        released = true;
+        gpuQueueDepth--;
+        release();
+    };
+    return { ready, queued, release: releaseOnce };
+}
 const availabilityCache = new Map();
 const availabilityInflight = new Map();
 const AVAILABILITY_TTL_MS = 15000;
@@ -114,8 +139,16 @@ window.startWebLlmInference = async function (dotnetRef, modelId, webLlmModelId,
     // Terminate any previous worker for this modelId
     if (workers[modelId]) {
         workers[modelId].terminate();
+        workers[modelId].releaseTurn?.();
         delete workers[modelId];
     }
+
+    const turn = gpuTurn();
+    if (turn.queued) {
+        dotnetRef.invokeMethodAsync('ReceiveStatusUpdate', modelId, 'Initializing', 0, 0,
+            'Waiting for the other browser model to finish on the GPU…', 0, 0, 0, 0, 0, false, null);
+    }
+    await turn.ready;
 
     // Hold the GPU lease (util.js) for exactly as long as this worker lives, so every
     // continuous effect in the app stops while WebLLM is generating and being timed.
@@ -123,8 +156,17 @@ window.startWebLlmInference = async function (dotnetRef, modelId, webLlmModelId,
     const releaseLease = () => window.poGpuLease?.release(leaseOwner);
     window.poGpuLease?.acquire(leaseOwner);
 
-    const worker = new Worker('/js/webllm-worker.js?v=13', { type: 'module' });
+    const worker = new Worker('/js/webllm-worker.js?v=16', { type: 'module' });
     workers[modelId] = worker;
+    worker.releaseTurn = turn.release;
+    // Terminating, not just forgetting, the worker is what frees its engine's GPU memory
+    // before the next model in the queue loads.
+    const finish = () => {
+        releaseLease();
+        worker.terminate();
+        turn.release();
+        if (workers[modelId] === worker) delete workers[modelId];
+    };
 
     worker.onmessage = (event) => {
         const msg = event.data;
@@ -139,20 +181,17 @@ window.startWebLlmInference = async function (dotnetRef, modelId, webLlmModelId,
                 msg.cacheHit ?? false,
                 msg.htmlPreview ?? null);
         } else if (msg.type === 'complete') {
-            releaseLease();
+            finish();
             dotnetRef.invokeMethodAsync('ReceiveComplete', modelId, msg.htmlOutput, msg.tokenCount, msg.totalMs, msg.warmUpMs);
-            delete workers[modelId];
         } else if (msg.type === 'error') {
-            releaseLease();
+            finish();
             dotnetRef.invokeMethodAsync('ReceiveError', modelId, msg.reason);
-            delete workers[modelId];
         }
     };
 
     worker.onerror = (err) => {
-        releaseLease();
+        finish();
         dotnetRef.invokeMethodAsync('ReceiveError', modelId, err.message || 'Web Worker error');
-        delete workers[modelId];
     };
 
     // Resolve where the worker should load weights from. Check local presence via the
@@ -178,8 +217,9 @@ window.startWebLlmInference = async function (dotnetRef, modelId, webLlmModelId,
         worker.postMessage({ modelId, webLlmModelId, prompt, localModelBaseUrl: availability.baseUrl });
     } catch (err) {
         // The worker never got its job, so no message will ever release the lease for it —
-        // a leaked lease would switch every effect off for the rest of the session.
-        releaseLease();
+        // a leaked lease would switch every effect off for the rest of the session, and a
+        // held GPU turn would park every later browser model behind it.
+        finish();
         throw err;
     }
 };
