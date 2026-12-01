@@ -1,5 +1,7 @@
 # AGENTS.md — PoLocalCompare
 
+For UNITE model and brain work, follow the shared guidance in `../PoPunkouterSoftware/docs/unite/docs/AGENTS-SECTION.md`.
+
 Read this before changing anything; CLAUDE.md only points here. The first part is the Po web app
 standard this repo follows; everything after "This repo" is specific to PoLocalCompare.
 
